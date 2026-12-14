@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>شغف - إضافة سؤال</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#f6f7fb; --card:#ffffff; --text:#1b2033; --muted:#6b7285;
+  --line:#dfe3ee; --accent:#2f5bea; --accent-t:#ffffff; --ok:#17a35b; --bad:#d93b3b;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#12141c; --card:#1b1f2b; --text:#eef0f7; --muted:#9aa1b5; --line:#2b3142; --accent:#6c8cff; --accent-t:#0e1220; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
+  padding:14px 14px calc(90px + env(safe-area-inset-bottom,0px));font-size:16px;line-height:1.5}
+h1{font-size:19px;margin:4px 0 14px}
+label{display:block;font-size:14px;color:var(--muted);margin:14px 0 6px}
+select,textarea,input[type=text]{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card);color:var(--text);font:inherit}
+textarea{min-height:84px;resize:vertical}
+select:focus,textarea:focus,input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.row3{display:grid;gap:8px}
+.opt{display:flex;align-items:center;gap:10px;margin-top:8px}
+.opt input[type=radio]{width:22px;height:22px;accent-color:var(--ok);flex:none}
+.count{font-size:12px;color:var(--muted);text-align:left;margin-top:3px}
+.hint{font-size:13px;color:var(--muted);margin-top:6px}
+.photo{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pbtn{padding:10px 14px;border:1px dashed var(--accent);border-radius:10px;color:var(--accent);background:transparent;font:inherit;cursor:pointer}
+#prev{max-width:100%;max-height:200px;border-radius:10px;display:none;margin-top:10px}
+#rm{display:none;color:var(--bad);background:none;border:0;font:inherit;cursor:pointer}
+.bar{position:fixed;inset:auto 0 0 0;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));
+  background:var(--bg);border-top:1px solid var(--line)}
+#save{width:100%;padding:14px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-t);font:inherit;font-weight:700;cursor:pointer}
+#save:disabled{opacity:.5}
+#err{color:var(--bad);font-size:14px;margin-top:10px;min-height:20px}
+.setup{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<h1 id="title">إضافة سؤال</h1>
+
+<div id="setup" class="setup" style="display:none">
+  <label style="margin-top:0">توكن البوت (مرة وحدة، ينحفظ في جهازك فقط)</label>
+  <input type="text" id="tok" placeholder="123456:ABC..." dir="ltr" autocomplete="off">
+  <div class="hint">يُستخدم فقط لرفع الصور. لا تشاركه مع أحد.</div>
+</div>
+
+<label>المادة</label><select id="subj"></select>
+<label>المنهج</label><select id="cur"></select>
+<label>الدرس</label><select id="les"></select>
+
+<label>نص السؤال</label>
+<textarea id="q" maxlength="300"></textarea>
+<div class="count"><span id="qc">0</span>/300</div>
+
+<label>الخيارات (اختر الدائرة جنب الإجابة الصحيحة)</label>
+<div id="opts"></div>
+<div class="hint">الخيارين الأول والثاني إلزاميين. الثالث والرابع اختياري.</div>
+
+<label>الشرح المبسط (اختياري)</label>
+<textarea id="ex" maxlength="200" style="min-height:64px"></textarea>
+<div class="count"><span id="ec">0</span>/200</div>
+
+<label>صورة (اختياري)</label>
+<div class="photo">
+  <button type="button" class="pbtn" id="pick">📷 اختر صورة</button>
+  <button type="button" id="rm">إزالة</button>
+</div>
+<input type="file" id="file" accept="image/*" hidden>
+<img id="prev" alt="">
+
+<div id="err"></div>
+<div class="bar"><button id="save">حفظ السؤال</button></div>
+
+<script>
+const tg = window.Telegram.WebApp;
+tg.ready(); tg.expand();
+const $ = id => document.getElementById(id);
+
+// ---- قراءة البيانات القادمة من البوت ----
+function dec(s){
+  s = s.replace(/-/g,'+').replace(/_/g,'/');
+  while (s.length % 4) s += '=';
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))));
+}
+const params = new URLSearchParams(location.search);
+let tree = [], edit = null;
+try { tree = dec(params.get('d') || '') } catch(e){}
+try { if (params.get('q')) edit = dec(params.get('q')) } catch(e){}
+
+// ---- القوائم المتسلسلة ----
+const subj=$('subj'), cur=$('cur'), les=$('les');
+const fill=(sel,items)=>{ sel.innerHTML = items.map(i=>`<option value="${i.v}">${i.n}</option>`).join('') };
+fill(subj, tree.map((s,i)=>({v:i,n:s.n})));
+function onSubj(){ const s=tree[subj.value]; fill(cur,(s?s.c:[]).map((c,i)=>({v:i,n:c.n}))); onCur() }
+function onCur(){ const s=tree[subj.value], c=s&&s.c[cur.value]; fill(les,(c?c.l:[]).map(l=>({v:l.id,n:l.n}))) }
+subj.onchange=onSubj; cur.onchange=onCur;
+onSubj();
+
+// ---- الخيارات ----
+const names=['الخيار الأول','الخيار الثاني','الخيار الثالث (اختياري)','الخيار الرابع (اختياري)'];
+$('opts').innerHTML = names.map((n,i)=>`
+  <div class="opt"><input type="radio" name="c" value="${i+1}" ${i==0?'checked':''}>
+  <input type="text" maxlength="100" id="o${i}" placeholder="${n}"></div>`).join('');
+
+[['q','qc'],['ex','ec']].forEach(([a,b])=>{ $(a).oninput=()=>{$(b).textContent=$(a).value.length} });
+
+// ---- الصورة ----
+let photoId = null, photoFile = null;
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+  photoFile=e.target.files[0]; if(!photoFile) return;
+  $('prev').src=URL.createObjectURL(photoFile); $('prev').style.display='block'; $('rm').style.display='inline';
+};
+$('rm').onclick=()=>{ photoFile=null; photoId=null; $('file').value=''; $('prev').style.display='none'; $('rm').style.display='none' };
+
+// ---- التوكن ----
+const store = { get:k=>{try{return localStorage.getItem(k)}catch(e){return null}}, set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}} };
+$('tok').value = store.get('shaghaf_tok') || '';
+$('setup').style.display = 'block';
+
+// ---- وضع التعديل ----
+if (edit){
+  $('title').textContent='تعديل سؤال';
+  outer: for (let si=0; si<tree.length; si++) for (let ci=0; ci<tree[si].c.length; ci++)
+    if (tree[si].c[ci].l.some(l=>l.id==edit.l)){ subj.value=si; onSubj(); cur.value=ci; onCur(); les.value=edit.l; break outer }
+  $('q').value=edit.t||''; $('ex').value=edit.e||'';
+  (edit.o||[]).forEach((o,i)=>{ if($('o'+i)) $('o'+i).value=o||'' });
+  document.querySelector(`input[name=c][value="${edit.c}"]`).checked=true;
+  photoId = edit.p || null;
+  $('qc').textContent=$('q').value.length; $('ec').textContent=$('ex').value.length;
+  if (photoId){ $('prev').alt='صورة محفوظة'; $('rm').style.display='inline' }
+}
+
+// ---- رفع الصورة لتيليجرام والحصول على file_id ----
+async function uploadPhoto(){
+  const token = $('tok').value.trim();
+  if(!token) throw new Error('الصق توكن البوت في الأعلى لرفع الصورة.');
+  const uid = tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id;
+  if(!uid) throw new Error('افتح الفورم من زر البوت داخل تيليجرام.');
+  const fd = new FormData();
+  fd.append('chat_id', uid); fd.append('photo', photoFile);
+  const r = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {method:'POST', body:fd});
+  const j = await r.json();
+  if(!j.ok) throw new Error('فشل رفع الصورة: ' + (j.description||''));
+  store.set('shaghaf_tok', token);
+  return j.result.photo[j.result.photo.length-1].file_id;
+}
+
+// ---- الحفظ ----
+$('save').onclick = async ()=>{
+  const err=$('err'); err.textContent='';
+  const o=[0,1,2,3].map(i=>$('o'+i).value.trim());
+  const c=+document.querySelector('input[name=c]:checked').value;
+  if(!les.value) return err.textContent='اختر الدرس أول.';
+  if(!$('q').value.trim()) return err.textContent='اكتب نص السؤال.';
+  if(!o[0]||!o[1]) return err.textContent='الخيار الأول والثاني إلزاميين.';
+  if(o[3]&&!o[2]) return err.textContent='عبّي الخيار الثالث قبل الرابع.';
+  if(!o[c-1]) return err.textContent='الإجابة الصحيحة لازم تكون خيار مكتوب.';
+  $('save').disabled=true; $('save').textContent='جاري الحفظ...';
+  try{
+    if(photoFile) photoId = await uploadPhoto();
+    const data = { a: edit?'edit':'add', id: edit?edit.id:null, l:+les.value,
+      t:$('q').value.trim(), o:o.filter(Boolean), c, e:$('ex').value.trim(), p:photoId };
+    tg.sendData(JSON.stringify(data));
+  }catch(x){
+    err.textContent=x.message; $('save').disabled=false; $('save').textContent='حفظ السؤال';
+  }
+};
+</script>
+</body>
+</html>
